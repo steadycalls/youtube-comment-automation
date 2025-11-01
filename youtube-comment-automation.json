@@ -1,0 +1,543 @@
+{
+  "name": "YouTube Comment Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "comment",
+        "operation": "getAll",
+        "videoId": "={{ $env.YOUTUBE_VIDEO_ID }}",
+        "maxResults": 5,
+        "filters": {
+          "order": "time"
+        }
+      },
+      "id": "pull-last-5-comments",
+      "name": "Pull last 5 comments",
+      "type": "n8n-nodes-base.youTube",
+      "typeVersion": 1,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "1",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.snippet.topLevelComment.snippet.textDisplay }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "filter-comments",
+      "name": "Filter comments",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        680,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4.1-mini"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are a comment classifier for YouTube comments. Analyze the following comment and classify it into ONE of these categories:\n\n1. \"THANK_YOU\" - Simple gratitude or appreciation messages\n2. \"KEYWORD_SNAPSHOT\" - Comment mentions \"snapshot\" or requests a snapshot\n3. \"KEYWORD_STRATEGY\" - Comment mentions \"strategy session\" or requests a consultation/booking\n4. \"NEEDS_HUMAN\" - Complex questions or discussions that need human attention\n5. \"SPAM\" - Spam, promotional content, or inappropriate comments\n\nComment: {{ $json.snippet.topLevelComment.snippet.textDisplay }}\n\nRespond with ONLY the category name (e.g., THANK_YOU, KEYWORD_SNAPSHOT, etc.) and nothing else."
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "id": "openai-chat-model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [
+        900,
+        180
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "2",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4.1-mini"
+        },
+        "prompt": "=You are a comment classifier for YouTube comments. Analyze the following comment and classify it into ONE of these categories:\n\n1. \"THANK_YOU\" - Simple gratitude or appreciation messages\n2. \"KEYWORD_SNAPSHOT\" - Comment mentions \"snapshot\" or requests a snapshot\n3. \"KEYWORD_STRATEGY\" - Comment mentions \"strategy session\" or requests a consultation/booking\n4. \"NEEDS_HUMAN\" - Complex questions or discussions that need human attention\n5. \"SPAM\" - Spam, promotional content, or inappropriate comments\n\nComment: {{ $json.snippet.topLevelComment.snippet.textDisplay }}\n\nRespond with ONLY the category name (e.g., THANK_YOU, KEYWORD_SNAPSHOT, etc.) and nothing else.",
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "id": "basic-llm-chain",
+      "name": "Basic LLM Chain",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [
+        900,
+        300
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "2",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse the AI response and add it to the item\nfor (const item of $input.all()) {\n  const aiResponse = item.json.choices[0].message.content.trim();\n  item.json.commentCategory = aiResponse;\n  item.json.commentText = item.json.snippet.topLevelComment.snippet.textDisplay;\n  item.json.commentId = item.json.snippet.topLevelComment.id;\n  item.json.videoId = item.json.snippet.videoId;\n}\n\nreturn $input.all();"
+      },
+      "id": "parse-to-json",
+      "name": "Parse to JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.commentCategory }}",
+                    "value2": "THANK_YOU"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "THANK_YOU"
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.commentCategory }}",
+                    "operation": "contains",
+                    "value2": "KEYWORD"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "KEYWORD"
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.commentCategory }}",
+                    "value2": "NEEDS_HUMAN"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "NEEDS_HUMAN"
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.commentCategory }}",
+                    "value2": "SPAM"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "SPAM"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "switch",
+      "name": "Switch",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        1340,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "amount": 5,
+        "unit": "minutes"
+      },
+      "id": "wait-5-minutes",
+      "name": "Wait 5 Minutes",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1560,
+        100
+      ],
+      "webhookId": "wait-thank-you"
+    },
+    {
+      "parameters": {
+        "resource": "comment",
+        "operation": "insert",
+        "videoId": "={{ $json.videoId }}",
+        "text": "=Thanks so much for your comment! I really appreciate your support and engagement with the content. 🙏"
+      },
+      "id": "auto-reply-thanks",
+      "name": "Auto Reply: Thanks!",
+      "type": "n8n-nodes-base.youTube",
+      "typeVersion": 1,
+      "position": [
+        1780,
+        100
+      ],
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "1",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.commentCategory }}",
+                    "value2": "KEYWORD_SNAPSHOT"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "SNAPSHOT"
+            },
+            {
+              "conditions": {
+                "string": [
+                  {
+                    "value1": "={{ $json.commentCategory }}",
+                    "value2": "KEYWORD_STRATEGY"
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "STRATEGY"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "switch-keyword",
+      "name": "Switch1",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        1560,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "comment",
+        "operation": "insert",
+        "videoId": "={{ $json.videoId }}",
+        "text": "=Thanks for your interest! Here's the snapshot link you requested: [YOUR_SNAPSHOT_LINK_HERE]\n\nLet me know if you have any questions!"
+      },
+      "id": "reply-snapshot-link",
+      "name": "Reply with Snapshot Link",
+      "type": "n8n-nodes-base.youTube",
+      "typeVersion": 1,
+      "position": [
+        1780,
+        200
+      ],
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "1",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "comment",
+        "operation": "insert",
+        "videoId": "={{ $json.videoId }}",
+        "text": "=Thanks for reaching out! I'd love to chat with you about your strategy. You can book a session here: [YOUR_BOOKING_LINK_HERE]\n\nLooking forward to connecting!"
+      },
+      "id": "reply-booking-link",
+      "name": "Reply with Booking Link",
+      "type": "n8n-nodes-base.youTube",
+      "typeVersion": 1,
+      "position": [
+        1780,
+        280
+      ],
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "1",
+          "name": "YouTube account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4.1-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4.1-mini"
+        },
+        "prompt": "=You are a helpful YouTube content creator assistant. A viewer has left the following comment that requires a thoughtful, personalized response:\n\nComment: {{ $json.commentText }}\n\nCompose a friendly, professional, and helpful response that:\n1. Addresses their question or concern directly\n2. Provides value and shows genuine interest\n3. Encourages further engagement\n4. Matches a conversational, authentic tone\n5. Is 2-4 sentences long\n\nResponse:",
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "id": "ai-compose-response",
+      "name": "AI Compose Response",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        380
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "2",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "youtube-comments",
+        "text": "=🔔 New YouTube Comment Needs Your Attention!\n\n*Comment:* {{ $json.commentText }}\n\n*Video:* {{ $json.videoId }}\n\n*Suggested Response:*\n{{ $('AI Compose Response').item.json.choices[0].message.content }}\n\n[Review and respond on YouTube]",
+        "otherOptions": {}
+      },
+      "id": "notify-team",
+      "name": "Notify Team with Suggested Response",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.1,
+      "position": [
+        1780,
+        380
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "3",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "comment",
+        "operation": "delete",
+        "commentId": "={{ $json.commentId }}"
+      },
+      "id": "delete-spam",
+      "name": "Delete spam",
+      "type": "n8n-nodes-base.youTube",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        480
+      ],
+      "credentials": {
+        "youTubeOAuth2Api": {
+          "id": "1",
+          "name": "YouTube account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Pull last 5 comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pull last 5 comments": {
+      "main": [
+        [
+          {
+            "node": "Filter comments",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter comments": {
+      "main": [
+        [
+          {
+            "node": "Basic LLM Chain",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Basic LLM Chain": {
+      "main": [
+        [
+          {
+            "node": "Parse to JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse to JSON": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Wait 5 Minutes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Switch1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Compose Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Delete spam",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Auto Reply: Thanks!",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch1": {
+      "main": [
+        [
+          {
+            "node": "Reply with Snapshot Link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply with Booking Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Compose Response": {
+      "main": [
+        [
+          {
+            "node": "Notify Team with Suggested Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 1,
+  "updatedAt": "2025-10-31T00:00:00.000Z",
+  "versionId": "1"
+}
